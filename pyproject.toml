@@ -16,8 +16,6 @@ dependencies = []
 Homepage = "https://cubememory.com.br"
 Repository = "https://github.com/RonnyTome/hermes-plugin-cube-memory"
 
-[project.entry-points."hermes_agent.memory_providers"]
-cube-memory = "cube_memory_plugin:CubeMemoryProvider"
-
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]

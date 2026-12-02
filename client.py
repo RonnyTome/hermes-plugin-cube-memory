@@ -23,6 +23,27 @@ class CubeMemoryError(RuntimeError):
         self.status_code = status_code
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse all HTTP redirects so Authorization headers are never forwarded."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> Optional[urllib.request.Request]:
+        raise urllib.error.HTTPError(
+            req.full_url,
+            code,
+            f"HTTP redirect ({code}) refused by CubeMemoryClient",
+            headers,
+            fp,
+        )
+
+
 class CubeMemoryClient:
     """Thin HTTPS client for Cube Memory `/v1/memory` endpoints."""
 
@@ -39,6 +60,7 @@ class CubeMemoryClient:
         self._base_url = (base_url or DEFAULT_BASE_URL).strip().rstrip("/")
         self._timeout = float(timeout)
         self._user_agent = user_agent
+        self._opener = urllib.request.build_opener(_NoRedirectHandler())
 
     def _headers(self, *, json_body: bool = False) -> dict[str, str]:
         headers = {
@@ -70,11 +92,16 @@ class CubeMemoryClient:
             method=method,
         )
         try:
-            with urllib.request.urlopen(req, timeout=timeout or self._timeout) as resp:
+            with self._opener.open(req, timeout=timeout or self._timeout) as resp:
                 raw = resp.read().decode("utf-8", errors="replace")
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as exc:
             code = exc.code
+            if 300 <= code < 400:
+                raise CubeMemoryError(
+                    f"Cube Memory gateway returned an unexpected HTTP redirect ({code}); redirects are disabled.",
+                    status_code=code,
+                ) from None
             if code == 401:
                 raise CubeMemoryError(
                     "Authentication failed (401). Check CUBE_MEMORY_API_KEY and CUBE_MEMORY_PROJECT_ID.",

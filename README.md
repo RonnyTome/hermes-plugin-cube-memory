@@ -38,6 +38,11 @@ export CUBE_MEMORY_PROJECT_ID="<YOUR_PROJECT_ID>"
 ```yaml
 memory:
   provider: cube-memory
+  cube-memory:
+    # Optional overrides:
+    # base_url: "https://cubememory.com.br/gateway"
+    # prefetch_top_k: 5
+    # min_score: 0.35
 ```
 
 ## Provided Tools

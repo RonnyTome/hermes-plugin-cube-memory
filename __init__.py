@@ -5,11 +5,11 @@ or a self-hosted Cube Memory instance for exact hybrid retrieval (384D exact cos
 BM25 + RRF) with an immutable literal memory layer.
 
 Configuration:
-  - CUBE_MEMORY_API_KEY (required secret): API key (`cm_live_...`)
-  - CUBE_MEMORY_PROJECT_ID (required): Project island ID (`proj_...`)
-  - CUBE_MEMORY_BASE_URL (optional): Gateway URL (default https://cubememory.com.br/gateway)
-  - CUBE_MEMORY_PREFETCH_TOP_K (optional): Number of memories to inject on prefetch (default 5)
-  - CUBE_MEMORY_MIN_SCORE (optional): Optional abstention threshold for prefetch
+  - CUBE_MEMORY_API_KEY (required secret): API key via Hermes secret scope
+  - CUBE_MEMORY_PROJECT_ID (required): Project island ID via secret scope or `memory.cube-memory.project_id`
+  - `memory.cube-memory.base_url` / CUBE_MEMORY_BASE_URL (optional): Gateway URL (default https://cubememory.com.br/gateway)
+  - `memory.cube-memory.prefetch_top_k` (optional): Number of memories to inject on prefetch (default 5)
+  - `memory.cube-memory.min_score` (optional): Optional abstention threshold for prefetch
 """
 
 from __future__ import annotations
@@ -20,7 +20,10 @@ import os
 import threading
 from typing import Any, Callable, Optional
 
-from .client import CubeMemoryClient, CubeMemoryError, DEFAULT_BASE_URL
+try:
+    from .client import CubeMemoryClient, CubeMemoryError, DEFAULT_BASE_URL
+except ImportError:  # pragma: no cover - direct top-level import (e.g. pytest rootdir)
+    from client import CubeMemoryClient, CubeMemoryError, DEFAULT_BASE_URL  # type: ignore[no-redef]
 
 try:
     from agent.memory_provider import (
@@ -66,6 +69,13 @@ except ImportError:  # pragma: no cover - standalone unit test fallback
         def get_tool_schemas(self) -> list[dict[str, Any]]: ...
 
 
+try:
+    from agent.secret_scope import get_secret
+except ImportError:  # pragma: no cover - standalone unit test fallback
+    def get_secret(name: str, default: Optional[str] = None) -> Optional[str]:  # type: ignore[no-redef]
+        return os.environ.get(name, default)
+
+
 logger = logging.getLogger(__name__)
 
 _GLYPH = "🧊"
@@ -74,16 +84,9 @@ _MAX_PREFETCH_CHARS = 2400
 
 
 def _read_secret(key: str) -> str:
-    """Read a scoped secret via Hermes secret_scope when available, else env."""
-    try:
-        from agent.secret_scope import get_secret
-
-        val = get_secret(key)
-        if val:
-            return str(val).strip()
-    except Exception:
-        pass
-    return os.environ.get(key, "").strip()
+    """Read a profile-scoped secret via Hermes secret_scope (fail-closed in multiplex mode)."""
+    val = get_secret(key)
+    return str(val).strip() if val else ""
 
 
 def _load_plugin_config() -> dict[str, Any]:
@@ -223,19 +226,17 @@ class CubeMemoryProvider(MemoryProvider):
         api_key = _read_secret("CUBE_MEMORY_API_KEY")
         project_id = _read_secret("CUBE_MEMORY_PROJECT_ID") or str(cfg.get("project_id") or "").strip()
         base_url = (
-            os.environ.get("CUBE_MEMORY_BASE_URL", "").strip()
-            or str(cfg.get("base_url") or "").strip()
+            str(cfg.get("base_url") or "").strip()
+            or _read_secret("CUBE_MEMORY_BASE_URL")
             or DEFAULT_BASE_URL
         )
-        raw_k = os.environ.get("CUBE_MEMORY_PREFETCH_TOP_K", "").strip() or str(
-            cfg.get("prefetch_top_k", _DEFAULT_PREFETCH_TOP_K)
-        )
+        raw_k = cfg.get("prefetch_top_k", _DEFAULT_PREFETCH_TOP_K)
         try:
             top_k = max(1, min(int(raw_k), 15))
-        except ValueError:
+        except (TypeError, ValueError):
             top_k = _DEFAULT_PREFETCH_TOP_K
 
-        raw_min = os.environ.get("CUBE_MEMORY_MIN_SCORE", "").strip() or cfg.get("min_score")
+        raw_min = cfg.get("min_score")
         min_score: Optional[float] = None
         if raw_min not in (None, ""):
             try:
@@ -316,7 +317,9 @@ class CubeMemoryProvider(MemoryProvider):
                 self._prefetch_cache[cache_key] = result
 
         thread = spawn_context_thread(_worker, name="cube-memory-prefetch", daemon=True)
-        self._prefetch_threads.append(thread)
+        with self._prefetch_lock:
+            self._prefetch_threads = [t for t in self._prefetch_threads if t.is_alive()]
+            self._prefetch_threads.append(thread)
         thread.start()
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
@@ -420,11 +423,12 @@ class CubeMemoryProvider(MemoryProvider):
         ]
 
     def shutdown(self) -> None:
-        for thread in self._prefetch_threads:
-            thread.join(timeout=2.0)
-        self._prefetch_threads.clear()
         with self._prefetch_lock:
+            threads = list(self._prefetch_threads)
+            self._prefetch_threads.clear()
             self._prefetch_cache.clear()
+        for thread in threads:
+            thread.join(timeout=2.0)
         self._client = None
 
 

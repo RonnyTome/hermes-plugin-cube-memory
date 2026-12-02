@@ -69,6 +69,67 @@ def test_unavailable_without_env(monkeypatch: pytest.MonkeyPatch) -> None:
     assert "CUBE_MEMORY_PROJECT_ID" in provider.unavailable_reason()
 
 
+def test_read_secret_propagates_unscoped_error_instead_of_env_fallback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CUBE_MEMORY_API_KEY", "cm_live_launch_profile_leak")
+
+    def _fail_closed(key: str, default=None):
+        raise RuntimeError(f"no profile bound for {key}")
+
+    monkeypatch.setattr(plugin_mod, "get_secret", _fail_closed)
+
+    provider = CubeMemoryProvider(client_factory=_FakeClient)
+    with pytest.raises(RuntimeError, match="no profile bound"):
+        provider.is_available()
+
+
+def test_plugin_config_takes_precedence_and_ignores_raw_env_knobs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("CUBE_MEMORY_API_KEY", "cm_live_test")
+    monkeypatch.setenv("CUBE_MEMORY_PROJECT_ID", "proj_test")
+    monkeypatch.setenv("CUBE_MEMORY_BASE_URL", "https://env.example.invalid")
+    monkeypatch.setenv("CUBE_MEMORY_PREFETCH_TOP_K", "14")
+    monkeypatch.setenv("CUBE_MEMORY_MIN_SCORE", "0.99")
+
+    monkeypatch.setattr(
+        plugin_mod,
+        "_load_plugin_config",
+        lambda: {
+            "base_url": "https://config.example.com/gateway",
+            "prefetch_top_k": 3,
+            "min_score": 0.42,
+        },
+    )
+
+    provider = CubeMemoryProvider(client_factory=_FakeClient)
+    provider.initialize("sess_cfg")
+    assert provider._client is not None
+    assert provider._client.base_url == "https://config.example.com/gateway"
+    assert provider._prefetch_top_k == 3
+    assert provider._min_score == 0.42
+    provider.shutdown()
+
+
+def test_base_url_uses_get_secret_when_not_in_plugin_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scoped = {
+        "CUBE_MEMORY_API_KEY": "cm_live_scoped",
+        "CUBE_MEMORY_PROJECT_ID": "proj_scoped",
+        "CUBE_MEMORY_BASE_URL": "https://scoped.example.com/gateway",
+    }
+    monkeypatch.setattr(plugin_mod, "get_secret", lambda k, default=None: scoped.get(k, default))
+    monkeypatch.setattr(plugin_mod, "_load_plugin_config", lambda: {})
+
+    provider = CubeMemoryProvider(client_factory=_FakeClient)
+    provider.initialize("sess_scoped")
+    assert provider._client is not None
+    assert provider._client.base_url == "https://scoped.example.com/gateway"
+    provider.shutdown()
+
+
 def test_prefetch_skips_trivial_and_recalls_substantive(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("CUBE_MEMORY_API_KEY", "cm_live_test")
     monkeypatch.setenv("CUBE_MEMORY_PROJECT_ID", "proj_test")
@@ -88,6 +149,23 @@ def test_prefetch_skips_trivial_and_recalls_substantive(monkeypatch: pytest.Monk
     assert status.provider_label == "Cube Memory"
     assert status.count == 1
     provider.shutdown()
+
+
+def test_queue_prefetch_prunes_finished_threads(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("CUBE_MEMORY_API_KEY", "cm_live_test")
+    monkeypatch.setenv("CUBE_MEMORY_PROJECT_ID", "proj_test")
+
+    provider = CubeMemoryProvider(client_factory=_FakeClient)
+    provider.initialize("sess_prune")
+
+    for i in range(6):
+        provider.queue_prefetch(f"Substantive query number {i}", session_id="sess_prune")
+        # Wait for the most recently spawned thread to finish before queueing the next turn.
+        provider._prefetch_threads[-1].join(timeout=2.0)
+
+    assert len(provider._prefetch_threads) == 1
+    provider.shutdown()
+    assert provider._prefetch_threads == []
 
 
 def test_tool_schemas_match_handlers(monkeypatch: pytest.MonkeyPatch) -> None:
