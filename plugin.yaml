@@ -1,0 +1,20 @@
+name: cube-memory
+version: 1.0.0
+description: "Cube Memory — exact hybrid long-term memory provider (384D exact cosine + BM25 + RRF + immutable literal layer) via the Cube Memory Gateway or self-hosted API."
+author: "Ronny Tome (@RonnyTome)"
+license: MIT
+homepage: https://cubememory.com.br
+requires_hermes: ">=0.21"
+tags:
+  - memory
+  - rag
+  - search
+  - knowledge
+requires_env:
+  - CUBE_MEMORY_API_KEY
+  - CUBE_MEMORY_PROJECT_ID
+config_keys:
+  - memory.cube-memory
+provides_tools: []
+provides_hooks: []
+provides_middleware: []
