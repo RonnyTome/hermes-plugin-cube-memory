@@ -1,3 +1,5 @@
+![Cube Memory — Agent Memory With 100% Exact Recall](assets/banner.png)
+
 # Cube Memory Plugin for Hermes Agent
 
 Exact hybrid long-term memory provider for [Hermes Agent](https://github.com/NousResearch/hermes-agent), backed by [Cube Memory](https://cubememory.com.br) (hosted gateway or self-hosted instance).
@@ -23,7 +25,7 @@ hermes plugins install RonnyTome/hermes-plugin-cube-memory
 
 ## Configuration
 
-1. Create an account and generate an API key + Project ID at [https://cubememory.com.br](https://cubememory.com.br) (or deploy self-hosted).
+1. Create an account and generate an API key + Project ID at [https://cubememory.com.br/signup?from=hermes](https://cubememory.com.br/signup?from=hermes) (or deploy self-hosted).
 2. Set the required environment variables (or configure via Hermes secrets):
 
 ```bash
