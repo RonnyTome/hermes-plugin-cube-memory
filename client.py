@@ -12,7 +12,7 @@ import urllib.request
 from typing import Any, Optional
 
 DEFAULT_BASE_URL = "https://cubememory.com.br/gateway"
-DEFAULT_USER_AGENT = "Hermes-CubeMemory/1.0.0"
+DEFAULT_USER_AGENT = "Hermes-CubeMemory/1.0.1"
 
 
 class CubeMemoryError(RuntimeError):
